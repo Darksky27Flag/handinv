@@ -50,7 +50,8 @@
 <div class="card" id="upd" hidden style="border-color:var(--accent)">
   <h2>Update available</h2>
   <div id="updText">A new version is ready.</div>
-  <div class="sub" style="margin:6px 0 0">Only tap Update if Sam told you he published this version.</div>
+  <div id="updFp" style="margin:6px 0 0;font-family:monospace;font-size:15px">Fingerprint: checking...</div>
+  <div class="sub" style="margin:6px 0 0">Tap Update only if this fingerprint matches the newest line in Claude/Logs/HandInv_Fingerprints.md (OneDrive app). No match or no fingerprint: tap Later and tell Sam.</div>
   <div class="btns">
     <button id="updNow">Update now</button>
     <button class="ghost" id="updLater">Later</button>
@@ -171,6 +172,36 @@ function swVersion(sw) {
   });
 }
 
+// Update fingerprint (security plan step 3, 2026-12-11). Computed by THIS (trusted, running) page, never by the new version:
+// fetch the new sw.js from the site, read its VERSION + FILES, read those files from the new version's cache
+// (the exact bytes that run after "Update now"), and hash them. Sam computes the same thing from the live site
+// (Sam/tools/handinv_fingerprint.sh) and writes it to Claude/Logs/HandInv_Fingerprints.md.
+// Recipe: lines = "<sha256 hex>  <name>\n" for sw.js, then each FILES entry in order; fingerprint = first 8 hex of sha256(lines).
+async function sha256hex(buf) {
+  const d = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function updateFingerprint() {
+  const res = await fetch('sw.js?fp=' + Date.now(), { cache: 'no-store' });
+  if (!res.ok) throw new Error('sw.js ' + res.status);
+  const swBytes = await res.arrayBuffer();
+  const text = new TextDecoder().decode(swBytes);
+  const ver = (text.match(/const VERSION = '([^']+)'/) || [])[1];
+  const list = (text.match(/const FILES = \[([\s\S]*?)\];/) || [])[1];
+  if (!ver || !list) throw new Error('could not read the new sw.js');
+  const files = Array.from(list.matchAll(/'([^']+)'/g), (m) => m[1]);
+  if (!(await caches.has(ver))) throw new Error('new version ' + ver + ' is not downloaded');
+  const cache = await caches.open(ver);
+  let lines = (await sha256hex(swBytes)) + '  sw.js\n';
+  for (const f of files) {
+    const hit = await cache.match(new URL(f, location.href).href);
+    if (!hit) throw new Error('missing from the new version: ' + f);
+    lines += (await sha256hex(await hit.arrayBuffer())) + '  ' + f + '\n';
+  }
+  const fp = (await sha256hex(new TextEncoder().encode(lines))).slice(0, 8);
+  return { ver, fp: fp.slice(0, 4) + '·' + fp.slice(4) };
+}
+
 // Ask before updating (2026-12-10): show the waiting version; switch only on "Update now".
 let updateTapped = false;
 async function offerUpdate(sw) {
@@ -178,6 +209,14 @@ async function offerUpdate(sw) {
   $('updText').textContent = 'New version: ' + v + '. Running now: ' + $('ver').textContent + '.';
   $('upd').hidden = false;
   log('Update waiting: ' + v);
+  $('updFp').textContent = 'Fingerprint: checking...';
+  updateFingerprint().then((r) => {
+    $('updFp').textContent = 'Fingerprint: ' + r.fp + (r.ver === v ? '' : ' (for ' + r.ver + ', not ' + v + ': tap Later)');
+    log('Update fingerprint: ' + r.fp + ' (' + r.ver + ')');
+  }).catch((e) => {
+    $('updFp').textContent = 'Fingerprint: could not check (' + e.message + '). Tap Later and tell Sam.';
+    log('Fingerprint failed: ' + e.message);
+  });
   $('updNow').onclick = () => { updateTapped = true; sw.postMessage({ type: 'update' }); };
   $('updLater').onclick = () => { $('upd').hidden = true; log('Update postponed: ' + v); };
 }

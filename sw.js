@@ -1,5 +1,5 @@
 // HandInv offline cache. Bump VERSION whenever any file changes so phones pick up the update.
-const VERSION = 'handinv-v0.2';
+const VERSION = 'handinv-v0.3';
 const FILES = [
   './', './index.html', './worker.js', './manifest.webmanifest', './icon-180.png', './icon-512.png',
   './vendor/sqlite-wasm/index.mjs', './vendor/sqlite-wasm/sqlite3.wasm',
