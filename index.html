@@ -46,7 +46,16 @@
 </style>
 </head>
 <body>
-<h1>HandInv <small id="ver">test v0.1</small></h1>
+<h1>HandInv <small id="ver">test</small></h1>
+<div class="card" id="upd" hidden style="border-color:var(--accent)">
+  <h2>Update available</h2>
+  <div id="updText">A new version is ready.</div>
+  <div class="sub" style="margin:6px 0 0">Only tap Update if Sam told you he published this version.</div>
+  <div class="btns">
+    <button id="updNow">Update now</button>
+    <button class="ghost" id="updLater">Later</button>
+  </div>
+</div>
 <div class="sub">Step 1 proof test: does a SQLite database stay on this phone? Test data only, no client info.</div>
 
 <div class="card">
@@ -152,12 +161,44 @@ async function status() {
   net(); addEventListener('online', net); addEventListener('offline', net);
 }
 
+// Ask a service worker which version it is (sw.js answers with its VERSION).
+function swVersion(sw) {
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (e) => resolve(String(e.data));
+    sw.postMessage({ type: 'version' }, [ch.port2]);
+    setTimeout(() => resolve('unknown version'), 3000);
+  });
+}
+
+// Ask before updating (2026-12-10): show the waiting version; switch only on "Update now".
+let updateTapped = false;
+async function offerUpdate(sw) {
+  const v = await swVersion(sw);
+  $('updText').textContent = 'New version: ' + v + '. Running now: ' + $('ver').textContent + '.';
+  $('upd').hidden = false;
+  log('Update waiting: ' + v);
+  $('updNow').onclick = () => { updateTapped = true; sw.postMessage({ type: 'update' }); };
+  $('updLater').onclick = () => { $('upd').hidden = true; log('Update postponed: ' + v); };
+}
+
 async function offlineSetup() {
   if (!('serviceWorker' in navigator)) { setStat('sSW', 'Not supported', false); return; }
   try {
-    await navigator.serviceWorker.register('sw.js');
+    const reg = await navigator.serviceWorker.register('sw.js');
     await navigator.serviceWorker.ready;
     setStat('sSW', 'Yes', true);
+    if (navigator.serviceWorker.controller) $('ver').textContent = await swVersion(navigator.serviceWorker.controller);
+    // Reload only after Dave tapped "Update now", never on its own.
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (updateTapped) location.reload(); });
+    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing; if (!nw) return;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(nw);
+      });
+    });
+    if (navigator.onLine) reg.update().catch(() => {});
   } catch (e) { setStat('sSW', 'No: ' + e.message, false); log('Service worker: ' + e.message); }
 }
 
